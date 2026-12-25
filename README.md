@@ -38,11 +38,18 @@ BenchmarkDotNet writes CSV, JSON, HTML and Markdown to `BenchmarkDotNet.Artifact
 | --- | --- | --- |
 | [Can parsing avoid temporary strings?](results/Parsing.md) | Sum the same 4,096 comma-separated integers with `Split` and span slices. | `Split` allocated 163,792 bytes per operation. The span version had no measured managed allocation. |
 | [How much can independent waits overlap?](results/Async.md) | Run 16 simulated 5 ms waits sequentially, four at a time, or all together. | Mean elapsed times were 127.6, 31.9 and 8.0 ms. Timer resolution and scheduling affect the result. A real service would also impose capacity limits. |
-| [What does materializing a query cost?](results/Query.md) | Compare buffered Dapper with EF Core using `AsNoTracking` and the same ordered columns. | Returning 100 rows took 78.7 µs with Dapper and 126.7 µs with EF Core. Both used in-memory SQLite, so these numbers exclude network latency. |
+| [Which EF Core read strategy fits the request?](results/Query.md) | Compare tracking, no-tracking and compiled no-tracking queries. | For 100 rows, allocation fell from 126.15 KB to 71.92 KB and 62.39 KB respectively. Timing varied across iterations, especially for tracking. |
+
+## Choosing an implementation
+
+- Keep small CPU workloads sequential. Before parallelizing a hot path, measure the realistic input range and reduce shared writes inside the loop.
+- Prefer slices when a parser only needs to read fields. Keep the simpler split operation when the caller actually needs individual strings.
+- Set an explicit concurrency budget for calls to a downstream service. Choose it from connection limits and measured latency under load. A timer benchmark cannot choose that limit for you.
+- Use tracking when changes will be saved. For read-only requests, start with a bounded, ordered no-tracking query. Consider a compiled query only when the query shape is stable and profiling shows that query overhead matters.
 
 ## How the comparisons stay fair
 
 - [Benchmark classes](CpuTick/Benchmarks) specify inputs, baselines, diagnostics and setup. [Workloads](CpuTick/Workloads) contain the operations being timed.
-- [Database setup](CpuTick/Data/SalesQueries.cs) seeds 10,000 rows outside the timed methods. Both paths reuse an open connection, filter the same indexed customer and return materialized lists. Warmup excludes first-use startup costs.
+- [Database setup](CpuTick/Data/SalesQueries.cs) seeds 10,000 rows outside the timed methods. All three paths create a fresh context per invocation, reuse an open connection, filter the same indexed customer and return materialized lists. This prevents tracked rows from leaking across iterations. The SQLite results exclude network latency. Warmup excludes first-use startup costs.
 - [Correctness tests](CpuTick.Tests) check known prime counts, parsing failures, completed batches and row-by-row query equivalence.
 - [CI](.github/workflows/lab.yml) runs tests and a dry run on Windows and Linux. A manual workflow run also exports benchmark reports. The dry run catches broken cases without treating noisy hosted-runner timings as performance thresholds.

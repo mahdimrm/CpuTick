@@ -15,10 +15,13 @@ public class QueryBenchmarks
     public void Setup() => _queries = new SalesQueries();
 
     [Benchmark(Baseline = true)]
-    public List<Sale> Dapper() => _queries.WithDapper(42, Rows);
+    public List<Sale> Tracking() => _queries.Tracking(42, Rows);
 
     [Benchmark]
-    public List<Sale> EfCoreNoTracking() => _queries.WithEfCore(42, Rows);
+    public List<Sale> NoTracking() => _queries.NoTracking(42, Rows);
+
+    [Benchmark]
+    public List<Sale> CompiledNoTracking() => _queries.CompiledNoTracking(42, Rows);
 
     [GlobalCleanup]
     public void Cleanup() => _queries.Dispose();

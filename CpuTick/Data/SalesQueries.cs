@@ -1,4 +1,3 @@
-using Dapper;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -6,37 +5,45 @@ namespace CpuTick.Data;
 
 public sealed class SalesQueries : IDisposable
 {
+    private static readonly Func<SalesContext, int, int, IEnumerable<Sale>> CompiledRead =
+        EF.CompileQuery((SalesContext db, int customerId, int count) =>
+            db.Sales.AsNoTracking().Where(s => s.CustomerId == customerId)
+                .OrderBy(s => s.Id).Take(count));
+
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
-    private readonly SalesContext _db;
+    private readonly DbContextOptions<SalesContext> _options;
 
     public SalesQueries()
     {
         _connection.Open();
-        var options = new DbContextOptionsBuilder<SalesContext>().UseSqlite(_connection).Options;
-        _db = new SalesContext(options);
-        _db.Database.EnsureCreated();
-        _connection.Execute("""
-            WITH RECURSIVE numbers(i) AS (
-                VALUES(1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 10000
-            )
-            INSERT INTO Sales (Id, CustomerId, Cents)
-            SELECT i, i % 100, i * 31 % 10000 FROM numbers
-            """);
+        _options = new DbContextOptionsBuilder<SalesContext>().UseSqlite(_connection).Options;
+        using var db = new SalesContext(_options);
+        db.Database.EnsureCreated();
+        db.Sales.AddRange(Enumerable.Range(1, 10_000).Select(id =>
+            new Sale { Id = id, CustomerId = id % 100, Cents = id * 31 % 10_000 }));
+        db.SaveChanges();
     }
 
-    public List<Sale> WithDapper(int customer, int take) =>
-        _connection.Query<Sale>("""
-            SELECT Id, CustomerId, Cents FROM Sales
-            WHERE CustomerId = @customer ORDER BY Id LIMIT @take
-            """, new { customer, take }).AsList();
-
-    public List<Sale> WithEfCore(int customer, int take) =>
-        _db.Sales.AsNoTracking().Where(s => s.CustomerId == customer)
-            .OrderBy(s => s.Id).Take(take).ToList();
-
-    public void Dispose()
+    public List<Sale> Tracking(int customer, int take)
     {
-        _db.Dispose();
-        _connection.Dispose();
+        using var db = new SalesContext(_options);
+        return ForCustomer(db.Sales, customer, take).ToList();
     }
+
+    public List<Sale> NoTracking(int customer, int take)
+    {
+        using var db = new SalesContext(_options);
+        return ForCustomer(db.Sales.AsNoTracking(), customer, take).ToList();
+    }
+
+    public List<Sale> CompiledNoTracking(int customer, int take)
+    {
+        using var db = new SalesContext(_options);
+        return CompiledRead(db, customer, take).ToList();
+    }
+
+    private static IQueryable<Sale> ForCustomer(IQueryable<Sale> sales, int customer, int take) =>
+        sales.Where(s => s.CustomerId == customer).OrderBy(s => s.Id).Take(take);
+
+    public void Dispose() => _connection.Dispose();
 }

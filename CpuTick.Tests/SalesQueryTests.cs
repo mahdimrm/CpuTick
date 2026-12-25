@@ -9,16 +9,21 @@ public class SalesQueryTests
     [InlineData(42, 1)]
     [InlineData(42, 100)]
     [InlineData(999, 0)]
-    public void BothQueriesMaterializeTheSameOrderedRows(int customer, int expected)
+    public void EveryStrategyReturnsTheRequestedRowsInIdOrder(int customer, int expected)
     {
         using var queries = new SalesQueries();
         int take = Math.Max(1, expected);
-        var dapper = queries.WithDapper(customer, take);
-        var ef = queries.WithEfCore(customer, take);
-        Assert.Equal(expected, dapper.Count);
-        Assert.Equal(dapper.Select(s => (s.Id, s.CustomerId, s.Cents)),
-                     ef.Select(s => (s.Id, s.CustomerId, s.Cents)));
-        Assert.All(ef, s => Assert.Equal(customer, s.CustomerId));
-        Assert.Equal(ef.OrderBy(s => s.Id), ef);
+        var rows = Enumerable.Range(1, 10_000).Where(id => id % 100 == customer)
+            .Take(take).Select(id => (id, customer, id * 31 % 10_000)).ToArray();
+        Assert.Equal(expected, rows.Length);
+        foreach (var result in new[]
+        {
+            queries.Tracking(customer, take),
+            queries.NoTracking(customer, take),
+            queries.CompiledNoTracking(customer, take)
+        })
+        {
+            Assert.Equal(rows, result.Select(s => (s.Id, s.CustomerId, s.Cents)));
+        }
     }
 }
